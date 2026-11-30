@@ -60,13 +60,22 @@ Replace the remote URL with your own repository URL. Do not commit `marketplace.
 smart_marketplace_analytics/
 ├── app.py
 ├── algorithms.py
+├── phase2_algorithms.py
+├── phase2_storage.py
 ├── database.py
 ├── seed_data.py
 ├── requirements.txt
 ├── README.md
 ├── .gitignore
+├── docs/
+│   ├── ALGORITHM_TRACES.md
+│   ├── MILESTONES.md
+│   ├── PHASE2_ARTIFACTS.md
+│   └── phase2/
 └── tests/
-    └── test_algorithms.py
+    ├── test_algorithms.py
+    ├── test_phase2.py
+    └── test_phase2_storage.py
 ```
 
 ## Architecture
@@ -82,7 +91,7 @@ Streamlit provides the local user interface and invokes Python application logic
 - Benchmark timings are local observations and vary by machine, Python version, and system load. Run repeated trials before making performance claims.
 
 ## Course evidence
-The supplied project brief explicitly details Sessions 1–6. The project includes:
+The Phase 1 implementation covers Sessions 1–6. It includes:
 - L1: linear scan, correctness oracle, operation count and block-read discussion.
 - L2: contiguous catalogue records and profiling discussion; memory-layout comparison is a documented extension.
 - L3: dynamic event storage and amortized-analysis exercise (see `docs/ALGORITHM_TRACES.md`).
@@ -90,7 +99,60 @@ The supplied project brief explicitly details Sessions 1–6. The project includ
 - L5: before/after profiling workflow and reproducibility notes.
 - L6: scan benchmark and model-selection evidence.
 
-The brief also states broader required capabilities and 36-session integration areas. Those are represented in the prototype where feasible. The uploaded material contained detailed session plans only for Sessions 1–6; consult the remaining course session plans for exact algorithm-by-algorithm coverage and CO/COI/BTL mapping.
+The supplied Phase 2 plan for Sessions 7–12 is implemented in the additional workspace described below. Course mapping remains aligned to the supplied session descriptions (Module 2, CO2, the stated COI mappings and BTL 4).
 
 ## Screenshots
 Run the app and capture the Dashboard, Smart Product Search, Catalogue Manager, Streaming Analytics, and Algorithm Lab pages for your report.
+
+
+## Phase 2 — Advanced Data Structures (Sessions 7–12)
+
+Phase 2 is integrated as an additional **Phase 2 Lab** navigation page. Existing Phase 1 pages and algorithms remain available. Phase 2 uses a separate module (`phase2_algorithms.py`) and a separate SQLite snapshot table; experimental stock-range changes are not written to the Phase 1 product inventory.
+
+### Sections
+
+| Section | Implementation | Marketplace workload |
+|---|---|---|
+| 7 | Fenwick tree; lazy range-add/range-sum segment tree | Daily purchase-event counts (available sales-activity proxy) and isolated inventory batch experiments |
+| 8 | Path-copying persistent segment tree; SQLite snapshot storage | Historical catalogue stock versions |
+| 9 | Suffix array, Kasai LCP, DC3/skew guided trace | Exact description substring search |
+| 10 | Suffix automaton with suffix links and clone trace | Repeated substring membership |
+| 11 | Heavy-light decomposition; splay-based link-cut forest | Category path aggregates and dynamic link/cut |
+| 12 | Mo's algorithm; sorted-block decomposition | Offline distinct view-event queries and threshold counts |
+
+### Run Phase 2
+
+Use the same setup commands as Phase 1:
+
+```powershell
+cd smart_marketplace_analytics
+py -m venv .venv
+.\.venv\Scripts\Activate.ps1
+python -m pip install -r requirements.txt
+streamlit run app.py
+```
+
+Open **Phase 2 Lab** from the sidebar. No additional third-party package is required.
+
+### Tests and evidence
+
+```powershell
+python -m unittest discover -s tests -v
+python -m py_compile app.py phase2_algorithms.py phase2_storage.py
+```
+
+The test suite includes the original Phase 1 tests plus Phase 2 randomized oracle tests, boundary/empty-range cases, overlapping lazy updates, historical-version consistency, suffix/LCP checks, automaton clone checks, HLD/link-cut checks, Mo answers and sorted-block comparisons.
+
+Session evidence templates are in `docs/PHASE2_ARTIFACTS.md` and `docs/phase2/`. Each L07_T07 through L12_T12 artifact includes an input fixture, implementation or guided trace, expected-versus-observed results, and an individual-explanation prompt.
+
+### Important implementation notes
+
+- The suffix-array index uses prefix doubling for the runnable implementation; the interface also presents a DC3/skew guided trace for the course construction exercise.
+- Suffix-array and suffix-automaton adapters are built per product document to prevent false cross-description matches.
+- Persistent versions are partially persistent: new versions are appended and all old roots remain queryable. SQLite snapshots persist product IDs, stock arrays and full catalogue records across app sessions.
+- HLD is for a static topology; use the link-cut forest for dynamic link/cut operations.
+- The link-cut demonstration rejects cycle-producing links.
+- Mo's algorithm is for a known offline batch, not arbitrary online requests.
+- Timings are machine-dependent teaching measurements, not production performance claims.
+
+**Sales-data limitation:** Phase 1 events record event type and product ID, but not order value. Therefore Section 7 currently demonstrates exact purchase-event counts by day, not revenue in INR. A monetary sales total would require adding order amounts to the event/order data model.
