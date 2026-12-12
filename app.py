@@ -20,6 +20,24 @@ from phase2_algorithms import (
 from phase2_storage import (
     save_catalogue_snapshot, get_catalogue_snapshots, load_catalogue_snapshot
 )
+from phase3_algorithms import (
+    BloomFilter,
+    ScalableBloomFilter,
+    CountingBloomFilter,
+    CuckooFilter,
+    HyperLogLog,
+    CountMinSketch,
+    TDigest,
+    MinHash,
+    LSH,
+    MisraGries,
+    SpaceSaving,
+    exact_frequencies,
+    shingles,
+    jaccard,
+    hamming_distance,
+    simhash
+)
 
 # 1. CONFIGURATION
 st.set_page_config(page_title="Marketly | Smart Marketplace", page_icon="🛍️", layout="wide")
@@ -139,7 +157,7 @@ events = get_events()
 df, edf = pd.DataFrame(products), pd.DataFrame(events)
 
 # 5. NAVIGATION
-pages = ["Home","Shop","Search","Inventory","Duplicates","Analytics","Algorithm Lab","History","Phase 2 Lab"]
+pages = ["Home","Shop","Search","Inventory","Duplicates","Analytics","Algorithm Lab","History","Phase 2 Lab","Phase 3 Lab"]
 descriptions = {
     "Home":"A clear snapshot of your marketplace performance.",
     "Shop":"Browse the catalogue with product cards and category filters.",
@@ -149,9 +167,10 @@ descriptions = {
     "Analytics":"Explore event activity and marketplace trends.",
     "Algorithm Lab":"Run local experiments on search and data algorithms.",
     "History":"Track previous product versions and catalogue changes.",
-    "Phase 2 Lab":"Advanced range, persistent, string, tree and offline-query structures."
+    "Phase 2 Lab":"Advanced range, persistent, string, tree and offline-query structures.",
+    "Phase 3 Lab":"Probabilistic membership, compact analytics, duplicate detection and heavy hitters."
 }
-icons = dict(zip(pages,["⌂","▦","⌕","▤","⧉","▥","⚙","◷","⌘"]))
+icons = dict(zip(pages,["⌂","▦","⌕","▤","⧉","▥","⚙","◷","⌘","◈"]))
 
 with st.sidebar:
     st.markdown('<div class="market-brand">Marketly</div>',unsafe_allow_html=True)
@@ -164,7 +183,7 @@ with st.sidebar:
 
 # 6. COMMON HEADER
 st.markdown(
-    '<h2 style="color:#8E6255 !important;'
+    '<h5 style="color:#8E6255 !important;'
     'font-size:14px !important;'
     'font-weight:900 !important;'
     'letter-spacing:4px !important;'
@@ -174,7 +193,7 @@ st.markdown(
     'display:block !important;'
     'height:auto !important;'
     'overflow:visible !important;">'
-    'Smart Marketplace Search and Real Time Analytics System</h2>',
+    'SMART MARKETPLACE · CONTROL CENTER</h5>',
     unsafe_allow_html=True
 )
 
@@ -467,38 +486,32 @@ elif page == "Phase 2 Lab":
         if seg_l <= seg_r:
             st.metric("Lazy segment-tree range total", f"{seg2.range_sum(int(seg_l), int(seg_r)):,}")
         st.caption("The experiment is isolated from the live Phase 1 inventory table.")
-        if st.button("Benchmark Fenwick vs naive range sums", key="p2_range_bench"):
-            st.session_state["p2_range_bench_result"] = benchmark_range_structures()
 
-        if st.session_state.get("p2_range_bench_result") is not None:
-            bench = st.session_state["p2_range_bench_result"]
+if st.button("Benchmark Fenwick vs naive range sums", key="p2_range_bench_button"):
+    st.session_state["p2_range_bench_result"] = benchmark_range_structures()
 
-            st.dataframe(
-                pd.DataFrame([
-                    {
-                        "Method": "Fenwick",
-                        "Elapsed ms": round(bench["fenwick_ms"], 4),
-                        "Queries": bench["queries"]
-                   },
-                  {
-                        "Method": "Naive scan",
-                        "Elapsed ms": round(bench["naive_ms"], 4),
-                        "Queries": bench["queries"]
-                }
-                ]),
-                use_container_width=True,
-                hide_index=True
-            )
+if "p2_range_bench_result" in st.session_state:
+    bench = st.session_state["p2_range_bench_result"]
 
-            st.caption(
-                f"Same answers: {bench['all_results_match']} · "
-                f"n={bench['size']} · "
-                f"deterministic seed={bench['seed']}. "
-                "Timings vary by machine."
-           )
+    st.dataframe(pd.DataFrame([
+        {
+            "Method": "Fenwick",
+            "Elapsed ms": round(bench["fenwick_ms"], 4),
+            "Queries": bench["queries"]
+        },
+        {
+            "Method": "Naive scan",
+            "Elapsed ms": round(bench["naive_ms"], 4),
+            "Queries": bench["queries"]
+        },
+    ]), use_container_width=True, hide_index=True)
 
-        st.divider()
-
+    st.caption(
+        f"Same answers: {bench['all_results_match']} · "
+        f"n={bench['size']} · deterministic seed={bench['seed']}. "
+        "Timings vary by machine."
+    )
+    st.divider()
 
     st.markdown("### Section 8 · Persistent catalogue snapshots")
     if products:
@@ -714,3 +727,192 @@ elif page == "Phase 2 Lab":
         {"Section": "12", "Structure": "Mo / sorted blocks", "Typical operation": "Mo O((n+q)√n) typical; blocks O(√n) query", "Workload": "Offline distinct / threshold range queries"},
     ]), use_container_width=True, hide_index=True)
     st.warning("Performance figures are asymptotic expectations, not measured speedup claims. Use the included benchmark script/tests for reproducible measurements.")
+
+
+
+# 16. PHASE 3 — PROBABILISTIC DATA STRUCTURES (SESSIONS 13–18)
+elif page == "Phase 3 Lab":
+    st.info("Phase 3 is an additive workspace. Phase 1 catalogue/search/inventory and Phase 2 structures remain available. Approximate structures generate candidates or estimates; exact database and direct-count results remain the verification oracle.")
+    st.markdown("### Section 13 · Bloom filters for catalogue membership")
+    ids = [str(p["id"]) for p in products]
+    capacity = st.slider("Expected IDs in filter", 50, 2000, max(100, min(1000, len(ids) or 100)), 50, key="p3_bloom_cap")
+    fpr = st.select_slider("Target false-positive probability", options=[0.1,0.05,0.02,0.01,0.005,0.001], value=0.01, key="p3_bloom_fpr")
+    bf = BloomFilter(capacity, fpr)
+    for value in ids: bf.add(value)
+    absent = [f"not-in-catalogue-{i}" for i in range(1000)]
+    observed = bf.observed_fpr(absent)
+    b1,b2,b3,b4 = st.columns(4)
+    b1.metric("Bit array", f"{bf.bit_count:,} bits")
+    b2.metric("Hash functions", bf.hash_count)
+    b3.metric("Observed FPR", f"{observed:.2%}")
+    b4.metric("Theoretical FPR", f"{bf.theoretical_fpr:.2%}")
+    probe = st.text_input("Product ID membership probe", ids[0] if ids else "999999", key="p3_bloom_probe")
+    maybe = probe in bf
+    exact = any(str(x["id"]) == probe for x in products)
+    st.write(f"Bloom result: **{'possibly present' if maybe else 'definitely absent'}** · Exact SQLite-backed catalogue check: **{'present' if exact else 'absent'}**")
+    st.caption(f"Approximate memory: {bf.memory_bytes:,} bytes. Standard Bloom filters have no false negatives for inserted items, but may have false positives and cannot safely delete.")
+    with st.expander("Scalable, counting and cuckoo filter variants"):
+        scalable = ScalableBloomFilter(initial_capacity=25, error_rate=0.01)
+        for x in range(90): scalable.add(f"item-{x}")
+        st.write(f"Scalable Bloom: 90 inserted items, {len(scalable.filters)} layers, {scalable.memory_bytes:,} bytes; grows by adding a new layer.")
+        cbf = CountingBloomFilter(100, 0.01)
+        cbf.add("SKU-7"); cbf.add("SKU-8")
+        before = "SKU-7" in cbf
+        removed = cbf.remove("SKU-7")
+        st.write(f"Counting Bloom: SKU-7 present before deletion = {before}; valid deletion accepted = {removed}; present afterwards = {'SKU-7' in cbf}.")
+        cf = CuckooFilter(8, bucket_size=1, seed=7)
+        inserted = [cf.add(f"SKU-{i}") for i in range(6)]
+        removed_cf = cf.remove("SKU-5")
+        st.write(f"Cuckoo filter: inserted {sum(inserted)}/6 fingerprints; deletion of SKU-5 = {removed_cf}; remaining membership = {'SKU-5' in cf}.")
+        st.dataframe(pd.DataFrame(cf.trace),use_container_width=True,hide_index=True)
+        st.caption("Counting-filter deletion is valid only when the item was inserted and counters have not saturated/overflowed. Cuckoo filters store fingerprints and can relocate entries; fingerprint collisions remain possible.")
+    st.divider()
+
+    st.markdown("### Section 14 · HyperLogLog for unique visitors")
+    visitor_ids = [str(e.get("anonymous_user_id","")) for e in events if e.get("anonymous_user_id")]
+    if not visitor_ids: visitor_ids = [f"visitor-{i%73}" for i in range(500)]
+    precision = st.slider("HLL precision (registers = 2^p)",4,14,10,key="p3_hll_p")
+    hll = HyperLogLog(precision); hll.update(visitor_ids)
+    exact_visitors = len(set(visitor_ids))
+    h1,h2,h3 = st.columns(3)
+    h1.metric("Exact distinct visitors", f"{exact_visitors:,}")
+    h2.metric("HLL estimate", f"{hll.estimate():,.1f}")
+    h3.metric("Relative error", f"{abs(hll.estimate()-exact_visitors)/max(1,exact_visitors):.2%}")
+    st.caption(f"Register memory estimate: {hll.memory_bytes:,} bytes; expected relative standard error is approximately 1.04/√m = {1.04/(hll.m**0.5):.2%}. Repeated IDs do not increase the exact set or register maxima.")
+    hll_comparison=[]
+    for p_value in (8, 10, 12):
+        trial=HyperLogLog(p_value); trial.update(visitor_ids)
+        hll_comparison.append({"Precision p":p_value,"Registers":trial.m,
+            "Estimate":round(trial.estimate(),1),
+            "Relative error":round(abs(trial.estimate()-exact_visitors)/max(1,exact_visitors),4),
+            "Memory bytes":trial.memory_bytes})
+    st.caption("Accuracy–memory comparison at several register counts")
+    st.dataframe(pd.DataFrame(hll_comparison),use_container_width=True,hide_index=True)
+    seed_rows=[]
+    for hash_seed in (21,22,23,24,25):
+        trial=HyperLogLog(precision,seed=hash_seed); trial.update(visitor_ids)
+        seed_rows.append({"Hash seed":hash_seed,"Estimate":round(trial.estimate(),1),
+                          "Relative error":round(abs(trial.estimate()-exact_visitors)/max(1,exact_visitors),4)})
+    st.caption("Same stream and precision, varied deterministic hash seeds")
+    st.dataframe(pd.DataFrame(seed_rows),use_container_width=True,hide_index=True)
+    half=HyperLogLog(precision); half.update(visitor_ids[::2])
+    other=HyperLogLog(precision); other.update(visitor_ids[1::2]); half.merge(other)
+    st.write(f"Merge check: merged estimate = {half.estimate():,.1f}; same precision required for register-wise max merge.")
+    st.divider()
+
+    st.markdown("### Section 15 · Count-Min Sketch for query frequency")
+    query_stream = ["laptop"]*120+["wireless headphones"]*70+["running shoes"]*45+["phone case"]*25+["desk lamp"]*12+["rare-query"]*2
+    eps=st.select_slider("Additive error ε",options=[0.1,0.05,0.02,0.01],value=0.05,key="p3_cms_eps")
+    delta=st.select_slider("Failure probability δ",options=[0.1,0.05,0.01,0.001],value=0.01,key="p3_cms_delta")
+    cms=CountMinSketch(eps,delta); exact_q=exact_frequencies(query_stream)
+    for q in query_stream:cms.add(q)
+    c1,c2,c3=st.columns(3)
+    c1.metric("Width",cms.width); c2.metric("Depth",cms.depth); c3.metric("Counter memory",f"{cms.memory_bytes:,} bytes")
+    cms_rows=[{"Query":q,"Exact count":n,"CMS estimate":cms.estimate(q),"Overestimate":cms.estimate(q)-n} for q,n in exact_q.items()]
+    st.dataframe(pd.DataFrame(cms_rows),use_container_width=True,hide_index=True)
+    st.caption(f"Guarantee for nonnegative updates: with probability at least 1−δ, estimate ≤ true count + εN. Estimates are one-sided (never below exact counts); a point-query sketch does not enumerate heavy hitters.")
+    st.divider()
+
+    st.markdown("### Section 16 · t-digest latency percentiles")
+    import random as _random
+    latency_rng=_random.Random(16016)
+    latency_values=[latency_rng.lognormvariate(3.3,0.75) for _ in range(2500)]
+    compression=st.slider("Digest compression",20,200,100,10,key="p3_tdigest_compression")
+    td=TDigest(compression); td.batch_update(latency_values)
+    def exact_qtile(vals,q):
+        arr=sorted(vals)
+        if not arr:return 0.0
+        pos=q*(len(arr)-1); lo=int(pos); hi=min(lo+1,len(arr)-1)
+        return arr[lo]+(arr[hi]-arr[lo])*(pos-lo)
+    latency_rows=[]
+    for q,label in [(0.50,"p50"),(0.95,"p95"),(0.99,"p99")]:
+        ex=exact_qtile(latency_values,q); ap=td.quantile(q)
+        latency_rows.append({"Percentile":label,"Exact ms":round(ex,3),"t-digest ms":round(ap,3),"Absolute error ms":round(abs(ex-ap),3)})
+    st.dataframe(pd.DataFrame(latency_rows),use_container_width=True,hide_index=True)
+    st.metric("Centroids retained",len(td.centroids))
+    st.caption(f"Approximate centroid storage: {td.memory_bytes:,} bytes versus {len(latency_values)*8:,} bytes for raw float values. This educational digest is empirically evaluated; t-digest does not provide a universal strict error bound. Exact quantiles use linear interpolation at q(n−1).")
+    st.divider()
+
+    st.markdown("### Section 17 · Near-duplicate listings with MinHash, LSH and SimHash")
+    doc_products=products[:80]
+    default_a = (doc_products[0]["title"]+" "+doc_products[0]["description"]) if doc_products else "Wireless bluetooth noise cancelling headphones with long battery life"
+    default_b = "Bluetooth wireless noise-cancelling headphone with long battery life"
+    text_a=st.text_area("Listing A",default_a,key="p3_doc_a",height=90)
+    text_b=st.text_area("Listing B",default_b,key="p3_doc_b",height=90)
+    k=st.slider("Word-shingle size",1,5,3,key="p3_shingle_k")
+    sets=[shingles(text_a,k),shingles(text_b,k)]
+    exact_j=jaccard(sets[0],sets[1])
+    perms=st.slider("MinHash permutations",32,128,64,16,key="p3_minhash_perms")
+    mh=MinHash(perms); sigs=[mh.signature(x) for x in sets]
+    estimated=mh.similarity(*sigs)
+    bands=st.slider("LSH bands",4,32,16,4,key="p3_lsh_bands")
+    bands=min(bands,perms); rows=perms//bands
+    lsh=LSH(bands,rows)
+    candidates=lsh.candidates({"listing-A":sigs[0],"listing-B":sigs[1]})
+    sim_a,sim_b=simhash(text_a),simhash(text_b)
+    d=hamming_distance(sim_a,sim_b)
+    d1,d2,d3=st.columns(3)
+    d1.metric("Exact shingle Jaccard",f"{exact_j:.3f}")
+    d2.metric("MinHash estimate",f"{estimated:.3f}")
+    d3.metric("SimHash Hamming distance",f"{d}/64")
+    st.write("LSH candidate pair generated:", bool(candidates))
+    st.caption(f"LSH configuration: {bands} bands × {rows} rows (uses {bands*rows} signature values). SimHash Hamming distance is a separate fingerprint measure and must not be interpreted as Jaccard similarity.")
+    st.write("Candidate pairs:", candidates if candidates else "No pair collided in an LSH band; a missed candidate is possible.")
+    st.markdown("**Labelled evaluation fixture**")
+    eval_texts={
+        "P1":"wireless bluetooth noise cancelling headphones long battery life",
+        "P2":"bluetooth wireless noise canceling headphone with long battery",
+        "N1":"ceramic handmade coffee mug with blue glaze",
+        "N2":"stainless steel water bottle insulated travel flask"
+    }
+    eval_sets={key:shingles(value,k) for key,value in eval_texts.items()}
+    eval_sigs={key:mh.signature(value) for key,value in eval_sets.items()}
+    eval_candidates=set(LSH(bands,rows).candidates(eval_sigs))
+    labelled=[(("P1","P2"),1),(("P1","N1"),0),(("N1","N2"),0)]
+    eval_rows=[]
+    tp=fp=fn=0
+    for (a,b),label in labelled:
+        candidate=tuple(sorted((a,b))) in eval_candidates
+        if label and candidate:tp+=1
+        if not label and candidate:fp+=1
+        if label and not candidate:fn+=1
+        eval_rows.append({"Pair":f"{a}–{b}","Labelled duplicate":bool(label),
+                          "Exact Jaccard":round(jaccard(eval_sets[a],eval_sets[b]),3),
+                          "LSH candidate":candidate})
+    st.dataframe(pd.DataFrame(eval_rows),use_container_width=True,hide_index=True)
+    precision_value=tp/max(1,tp+fp); recall_value=tp/max(1,tp+fn)
+    st.caption(f"Fixture candidate precision = {precision_value:.2f}; recall = {recall_value:.2f}. Small labelled fixture is illustrative; expand the labelled set for a meaningful evaluation.")
+    st.caption("Candidates must be verified with exact shingle similarity and human catalogue review; do not auto-merge listings.")
+    st.divider()
+
+    st.markdown("### Section 18 · Heavy hitters and approximation review")
+    stream=[str(e.get("product_id")) for e in events if e.get("product_id") is not None and e.get("event_type")=="view"]
+    if not stream: stream=[f"product-{x}" for x in ([1]*90+[2]*55+[3]*30+[4]*15+[5]*8+[6]*4)]
+    exact_counts=exact_frequencies(stream)
+    top_k=st.slider("Candidate counter capacity k",2,20,5,key="p3_hh_k")
+    mg=MisraGries(top_k); mg.update_all(stream)
+    ss=SpaceSaving(top_k); ss.update_all(stream)
+    ranked=sorted(exact_counts.items(),key=lambda kv:(-kv[1],kv[0]))[:top_k]
+    hh_rows=[]
+    for name,count in ranked:
+        hh_rows.append({"Product/event":name,"Exact frequency":count,
+                        "Misra–Gries retained":name in mg.counters,
+                        "Space-Saving estimate":ss.candidates().get(name,0)})
+    st.dataframe(pd.DataFrame(hh_rows),use_container_width=True,hide_index=True)
+    hh1,hh2,hh3=st.columns(3)
+    hh1.metric("Stream updates",len(stream)); hh2.metric("MG counters",len(mg.counters)); hh3.metric("Space-Saving counters",len(ss.counters))
+    st.write("Misra–Gries candidates:",mg.candidates())
+    st.write("Space-Saving candidates:",ss.details())
+    st.caption(f"Misra–Gries with k={top_k} retains at most k−1 counters; any item with frequency > N/k is guaranteed to be retained. Space-Saving stores at most k candidates with estimated counts and error metadata. Exact frequencies above are the evaluation oracle.")
+    st.divider()
+
+    st.markdown("### Phase 3 evaluation and reproducibility checklist")
+    st.dataframe(pd.DataFrame([
+        {"Section":"13","Technique":"Bloom / scalable / counting / cuckoo","Evaluation":"FPR, memory, no false negatives for valid inserts; deletion caveats"},
+        {"Section":"14","Technique":"HyperLogLog","Evaluation":"Relative error across seeds/precisions; memory and merge compatibility"},
+        {"Section":"15","Technique":"Count-Min Sketch","Evaluation":"Frequency overestimate, ε/δ parameters, nonnegative-update assumption"},
+        {"Section":"16","Technique":"t-digest","Evaluation":"p50/p95/p99 value error and centroid memory; empirical only"},
+        {"Section":"17","Technique":"MinHash / LSH / SimHash","Evaluation":"Candidate precision/recall, exact Jaccard verification, Hamming distance"},
+        {"Section":"18","Technique":"Misra–Gries / Space-Saving","Evaluation":"Candidate recall, exact top-k comparison, bounded counters and guarantees"},
+    ]),use_container_width=True,hide_index=True)
+    st.warning("All synthetic streams are deterministic fixtures unless explicitly sourced from local catalogue/events. Approximate outputs are advisory; retain exact checks as the final authority.")

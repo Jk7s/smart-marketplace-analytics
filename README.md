@@ -156,3 +156,40 @@ Session evidence templates are in `docs/PHASE2_ARTIFACTS.md` and `docs/phase2/`.
 - Timings are machine-dependent teaching measurements, not production performance claims.
 
 **Sales-data limitation:** Phase 1 events record event type and product ID, but not order value. Therefore Section 7 currently demonstrates exact purchase-event counts by day, not revenue in INR. A monetary sales total would require adding order amounts to the event/order data model.
+
+
+## Phase 3 — Probabilistic Data Structures (Sessions 13–18)
+
+Phase 3 is integrated as an additional **Phase 3 Lab** navigation page. It adds a separate module (`phase3_algorithms.py`), a separate test module, and six session evidence records. Phase 1 and Phase 2 implementations are retained; the new code does not alter the product/event schema or write approximate values into authoritative catalogue records.
+
+| Section | Implementation | Marketplace workload |
+|---|---|---|
+| 13 | Bloom, scalable Bloom, counting Bloom and cuckoo filters | Catalogue ID membership prefilter; exact lookup remains authoritative |
+| 14 | HyperLogLog with small-range correction and merge | Approximate distinct visitor estimation |
+| 15 | Count-Min Sketch | Approximate search-query point frequencies on a declared nonnegative stream |
+| 16 | Centroid t-digest | p50/p95/p99 latency summary with exact quantile comparison |
+| 17 | MinHash, LSH and SimHash | Near-duplicate listing candidate generation and exact verification |
+| 18 | Misra–Gries and Space-Saving | Bounded-memory heavy-hitter candidate discovery |
+
+### Run Phase 3
+
+Use the same virtual-environment and package installation steps as Phase 1. Open **Phase 3 Lab** from the sidebar. No new third-party dependency is required.
+
+### Tests and evidence
+
+```powershell
+python -m unittest discover -s tests -v
+python -m py_compile app.py phase3_algorithms.py
+```
+
+`tests/test_phase3.py` checks Bloom false-negative/FPR behaviour, scalable growth, counting deletion, cuckoo insertion/deletion, HLL estimation/merge, Count-Min one-sided estimates and update restrictions, t-digest quantiles, MinHash/LSH/SimHash, and heavy-hitter bounds. Session templates are in `docs/PHASE3_ARTIFACTS.md` and `docs/phase3/L13_T13.md` through `L18_T18.md`.
+
+### Data and guarantee notes
+
+- Bloom-family filters are prefilters only. Exact catalogue/database checks decide membership. Standard Bloom filters cannot safely delete; counting filters require valid unsaturated counters; cuckoo filters can have fingerprint false positives.
+- HyperLogLog and Count-Min Sketch are approximate summaries. HLL merge requires equal precision. Count-Min's stated additive guarantee assumes nonnegative updates.
+- The t-digest implementation is a compact educational centroid digest. Its p50/p95/p99 results are evaluated empirically and must not be presented as a universal strict error bound.
+- MinHash estimates Jaccard similarity; LSH creates candidates; SimHash Hamming distance is a separate measure. Candidate pairs require exact verification and review.
+- Misra–Gries and Space-Saving are candidate summaries, not replacements for exact top-k when exact counts are available.
+- The Phase 1 event schema does not persist search-query text or measured request durations. Therefore the Phase 3 query-frequency and latency labs use explicit deterministic teaching fixtures; visitor and product-view workloads reuse locally stored events where available. The UI labels these sources.
+- Approximate data structures are demonstrated in-memory and are not used to mutate the Phase 1/2 database. This keeps earlier workflows and records isolated.
