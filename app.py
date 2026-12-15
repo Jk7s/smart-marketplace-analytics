@@ -38,6 +38,12 @@ from phase3_algorithms import (
     hamming_distance,
     simhash
 )
+from phase4_algorithms import (
+    exact_top_k, distances, recall_at_k, make_text_vectors,
+    dimensionality_benchmark, ProjectionLSH, PStableLSH,
+    KDTree, BallTree, HNSWIndex, IVFPQIndex, VectorSearchService,
+    guided_nsg_trace, guided_diskann_trace, benchmark_index
+)
 
 # 1. CONFIGURATION
 st.set_page_config(page_title="Marketly | Smart Marketplace", page_icon="🛍️", layout="wide")
@@ -157,7 +163,7 @@ events = get_events()
 df, edf = pd.DataFrame(products), pd.DataFrame(events)
 
 # 5. NAVIGATION
-pages = ["Home","Shop","Search","Inventory","Duplicates","Analytics","Algorithm Lab","History","Phase 2 Lab","Phase 3 Lab"]
+pages = ["Home","Shop","Search","Inventory","Duplicates","Analytics","Algorithm Lab","History","Phase 2 Lab","Phase 3 Lab","Phase 4 Lab"]
 descriptions = {
     "Home":"A clear snapshot of your marketplace performance.",
     "Shop":"Browse the catalogue with product cards and category filters.",
@@ -168,9 +174,10 @@ descriptions = {
     "Algorithm Lab":"Run local experiments on search and data algorithms.",
     "History":"Track previous product versions and catalogue changes.",
     "Phase 2 Lab":"Advanced range, persistent, string, tree and offline-query structures.",
-    "Phase 3 Lab":"Probabilistic membership, compact analytics, duplicate detection and heavy hitters."
+    "Phase 3 Lab":"Probabilistic membership, compact analytics, duplicate detection and heavy hitters.",
+    "Phase 4 Lab":"Exact and approximate vector search, index comparisons, quantization and filtered retrieval."
 }
-icons = dict(zip(pages,["⌂","▦","⌕","▤","⧉","▥","⚙","◷","⌘","◈"]))
+icons = dict(zip(pages,["⌂","▦","⌕","▤","⧉","▥","⚙","◷","⌘","◈","⌖"]))
 
 with st.sidebar:
     st.markdown('<div class="market-brand">Marketly</div>',unsafe_allow_html=True)
@@ -297,6 +304,18 @@ elif page == "Search":
             ["id","title","category","price","stock","keyword_score","vector_score","rank_score"]],
             use_container_width=True,hide_index=True)
         st.caption("Hybrid score = 55% keyword + 45% deterministic feature-hash vector similarity, with a small reranking boost.")
+        st.markdown("### Product image results")
+        st.caption("Images reuse the same representative category photography as the Shop page.")
+        for offset in range(0, len(matches), 3):
+            image_cols = st.columns(3, gap="large")
+            for col, item in zip(image_cols, matches[offset:offset+3]):
+                with col:
+                    with st.container(border=True):
+                        st.image(CATEGORY_IMAGES.get(item["category"], DEFAULT_IMAGE), use_container_width=True)
+                        st.markdown(f"**{item['title']}**")
+                        st.caption(f"{item['category']} · Product #{item['id']}")
+                        st.markdown(f"**₹{item['price']:,.2f}**")
+                        st.caption(f"{item['stock']} available" if item["stock"] > 0 else "Out of stock")
         selected = st.selectbox("Select a product to record a view",[x["id"] for x in matches])
         if st.button("Record product view"):
             add_event(int(selected),"view","demo_visitor")
@@ -916,3 +935,173 @@ elif page == "Phase 3 Lab":
         {"Section":"18","Technique":"Misra–Gries / Space-Saving","Evaluation":"Candidate recall, exact top-k comparison, bounded counters and guarantees"},
     ]),use_container_width=True,hide_index=True)
     st.warning("All synthetic streams are deterministic fixtures unless explicitly sourced from local catalogue/events. Approximate outputs are advisory; retain exact checks as the final authority.")
+
+
+# 17. PHASE 4 — VECTOR SEARCH AND HIGH-DIMENSIONAL SIMILARITY (SESSIONS 19–24)
+elif page == "Phase 4 Lab":
+    st.info("Phase 4 is additive. Phase 1–3 pages and data remain available. Exact exhaustive retrieval is the ground-truth oracle; approximate indexes are evaluated against it. Feature-hash vectors are deterministic teaching representations, not trained language embeddings.")
+    if len(products) < 2:
+        st.warning("Add at least two catalogue products before running vector experiments.")
+    else:
+        text_rows = [f"{p['title']} {p['description']} {p['category']}" for p in products]
+        product_ids = [int(p["id"]) for p in products]
+        product_vectors = make_text_vectors(text_rows, 32)
+        query_text = st.text_input("Vector query", "portable computer lightweight laptop", key="p4_query")
+        query_vector = make_text_vectors([query_text], 32)[0]
+        st.caption(f"Current catalogue fixture: {len(products):,} products · 32-dimensional deterministic feature-hash vectors · fixed catalogue order.")
+
+        st.markdown("### Section 19 · Exact top-k retrieval and dimensionality")
+        k19 = st.slider("Exact top-k", 1, 20, 5, key="p4_k19")
+        exact_rows = exact_top_k(product_vectors, query_vector, k19, "cosine", product_ids)
+        st.dataframe(pd.DataFrame(exact_rows).merge(df[["id","title","category","price"]], left_on="id", right_on="id"),
+                     use_container_width=True, hide_index=True)
+        if st.button("Run dimensionality and catalogue-size benchmark", key="p4_dim_bench"):
+            st.session_state["p4_dim_results"] = dimensionality_benchmark(
+                sizes=(100, 500, min(1000, len(products))),
+                dimensions=(8, 32, 128), repeats=5)
+        if "p4_dim_results" in st.session_state:
+            dim_df = pd.DataFrame(st.session_state["p4_dim_results"]).drop_duplicates(
+                subset=["catalogue_size","dimensions"], keep="first")
+            st.dataframe(dim_df, use_container_width=True, hide_index=True)
+            st.plotly_chart(px.line(dim_df, x="dimensions", y="mean_query_ms",
+                color="catalogue_size", markers=True, title="Exact scan latency by dimension and catalogue size"),
+                use_container_width=True)
+            st.plotly_chart(px.line(dim_df, x="dimensions", y="distance_cv",
+                color="catalogue_size", markers=True, title="Pairwise distance coefficient of variation"),
+                use_container_width=True)
+        st.caption("Exact top-k supplies reference neighbour IDs for all ANN sections. Distance concentration is measured empirically; nearest-neighbour recall is not the same as human relevance.")
+
+        st.divider()
+        st.markdown("### Section 20 · Distance metrics and projection hashing")
+        left_idx = st.selectbox("Compare vector A", range(len(products)), format_func=lambda i:f"#{product_ids[i]} · {products[i]['title']}", key="p4_metric_a")
+        right_idx = st.selectbox("Compare vector B", range(len(products)), index=min(1,len(products)-1), format_func=lambda i:f"#{product_ids[i]} · {products[i]['title']}", key="p4_metric_b")
+        metric_rows = [{"Metric":m,"Distance / dissimilarity":distances(
+            np.vstack([product_vectors[left_idx]]), product_vectors[right_idx], m)[0]}
+            for m in ("cosine","euclidean","dot","manhattan","hamming")]
+        st.dataframe(pd.DataFrame(metric_rows), use_container_width=True, hide_index=True)
+        st.caption("Dot product is displayed as negative dot score so all table values sort lower-is-better. Hamming is meaningful for discrete/binary representations; here it is included as a metric exercise.")
+        bits = st.slider("Random-hyperplane hash bits", 4, 24, 12, key="p4_lsh_bits")
+        projection = ProjectionLSH(32, bits=bits, seed=20).build(product_vectors)
+        pstable = PStableLSH(32, tables=5, bits=4, width=1.5, seed=21).build(product_vectors)
+        exact20 = exact_top_k(product_vectors, query_vector, 10, "cosine", product_ids)
+        ph = projection.query(query_vector, 10)
+        ps = pstable.query(query_vector, 10)
+        st.dataframe(pd.DataFrame([
+            {"Family":"Exact cosine","Candidates returned":len(exact20),"Recall@10":1.0},
+            {"Family":"Random-hyperplane LSH","Candidates returned":len(ph),"Recall@10":round(recall_at_k(ph,exact20,10),3)},
+            {"Family":"p-stable Euclidean LSH","Candidates returned":len(ps),"Recall@10":round(recall_at_k(ps,exact20,10),3)}
+        ]), use_container_width=True, hide_index=True)
+        st.caption("The LSH families are intentionally different: random hyperplanes target angular similarity; p-stable projections target Euclidean distance. Hash collisions create candidates, not guaranteed neighbours.")
+
+        st.divider()
+        st.markdown("### Section 21 · KD tree, ball tree and pruning")
+        rng21 = np.random.default_rng(21021)
+        low = rng21.normal(size=(400, 4)); qlow = rng21.normal(size=4)
+        high = rng21.normal(size=(400, 32)); qhigh = rng21.normal(size=32)
+        tree_rows = []
+        for label, matrix, q in (("4D",low,qlow),("32D",high,qhigh)):
+            truth = exact_top_k(matrix,q,10,"euclidean")
+            for name, tree in (("KD tree",KDTree(leaf_size=10).build(matrix)),
+                               ("Ball tree",BallTree(leaf_size=10).build(matrix))):
+                found, visited = tree.query(q,10)
+                tree_rows.append({"Dataset":label,"Index":name,"Nodes visited":visited,
+                    "Total nodes":2*len(matrix)//10-1,"Recall@10":round(recall_at_k(found,truth,10),3)})
+            start=time.perf_counter(); scan=exact_top_k(matrix,q,10,"euclidean")
+            elapsed=(time.perf_counter()-start)*1000
+            tree_rows.append({"Dataset":label,"Index":"Exact scan","Nodes visited":len(matrix),
+                "Total nodes":len(matrix),"Recall@10":round(recall_at_k(scan,truth,10),3),
+                "Query ms":round(elapsed,4)})
+        st.dataframe(pd.DataFrame(tree_rows), use_container_width=True, hide_index=True)
+        st.caption("Tree queries are exact: pruning uses coordinate or triangle-inequality lower bounds. Node visits are the primary pruning measure; crossover depends on dimension, data distribution and hardware.")
+
+        st.divider()
+        st.markdown("### Section 22 · Graph indexes: HNSW, NSG and DiskANN")
+        hnsw_m = st.slider("HNSW graph degree M", 2, 16, 8, key="p4_hnsw_m")
+        ef = st.slider("HNSW search effort ef", 10, 200, 60, 10, key="p4_hnsw_ef")
+        graph_vectors = product_vectors[:min(500,len(product_vectors))]
+        graph_query = query_vector
+        hnsw = HNSWIndex(M=hnsw_m, ef_construction=max(40,hnsw_m), seed=22).build(graph_vectors)
+        hnsw_rows, hnsw_examined = hnsw.query(graph_query, k=10, ef_search=ef)
+        graph_truth = exact_top_k(graph_vectors,graph_query,10,"euclidean")
+        st.metric("HNSW visited nodes", hnsw_examined)
+        st.metric("HNSW recall@10", f"{recall_at_k(hnsw_rows,graph_truth,10):.3f}")
+        st.caption("This repository includes a runnable single-layer HNSW-style graph demonstration, not a complete multilayer production HNSW implementation.")
+        with st.expander("Guided NSG navigation trace"):
+            st.dataframe(pd.DataFrame(guided_nsg_trace()), use_container_width=True, hide_index=True)
+            st.caption("NSG is a guided deterministic navigation trace in this project; it is not represented as an executed NSG index build.")
+        with st.expander("Guided DiskANN storage-aware read trace"):
+            st.dataframe(pd.DataFrame(guided_diskann_trace()), use_container_width=True, hide_index=True)
+            st.caption("DiskANN is a supplied conceptual SSD-I/O trace only. No disk-backed DiskANN index or real SSD experiment is executed here.")
+
+        st.divider()
+        st.markdown("### Section 23 · IVF, PQ, OPQ and residual quantization")
+        n_lists = st.slider("IVF coarse lists", 2, 16, 8, key="p4_ivf_lists")
+        n_probe = st.slider("IVF probes", 1, min(16,n_lists), min(3,n_lists), key="p4_ivf_probe")
+        n_centroids = st.slider("PQ centroids per subspace", 2, 16, 8, key="p4_pq_centroids")
+        pq_modes = st.multiselect("Quantization variants", ["IVF-PQ","OPQ-style rotation","Residual PQ"],
+                                  default=["IVF-PQ","OPQ-style rotation","Residual PQ"], key="p4_pq_modes")
+        pq_rows = []
+        train = product_vectors[:min(500,len(product_vectors))]
+        held_query = query_vector
+        truth23 = exact_top_k(train, held_query, 10, "euclidean")
+        for label, opq, residual in (("IVF-PQ",False,False),("OPQ-style rotation",True,False),("Residual PQ",False,True)):
+            if label not in pq_modes: continue
+            try:
+                pq = IVFPQIndex(n_lists=n_lists,n_subquantizers=4,n_centroids=n_centroids,n_probe=n_probe,seed=23)
+                pq.fit(train,opq=opq,residual=residual)
+                found, examined = pq.query(held_query,10,n_probe=n_probe)
+                reconstructed = np.zeros_like(train)
+                for i in range(len(train)):
+                    z = train[i] @ pq.rotation
+                    subdim = pq.dimension // pq.m
+                    for sub,book in enumerate(pq.codebooks):
+                        reconstructed[i,sub*subdim:(sub+1)*subdim] = book[pq.codes[i,sub]]
+                    if residual: reconstructed[i] += pq.coarse[pq.assignments[i]]
+                reconstructed = reconstructed @ pq.rotation.T
+                pq_rows.append({"Variant":label,"Recall@10":round(recall_at_k(found,truth23,10),3),
+                    "Candidates":examined,"Code+codebook bytes":pq.code_bytes,
+                    "Mean reconstruction error":float(np.mean(np.linalg.norm(train-reconstructed,axis=1)))})
+            except ValueError as exc:
+                st.warning(f"{label}: {exc}")
+        if pq_rows:
+            st.dataframe(pd.DataFrame(pq_rows),use_container_width=True,hide_index=True)
+        st.caption("Training uses the first catalogue vectors; the query is evaluated separately. OPQ is represented by an orthogonal PCA rotation teaching proxy, not a trained OPQ optimizer. PQ/residual results are measured local experiments.")
+
+        st.divider()
+        st.markdown("### Section 24 · Filtered vector service and index selection")
+        service = VectorSearchService(product_vectors,products,product_ids,metric="cosine")
+        cat_options = ["All"] + sorted({p["category"].split("/")[0] for p in products})
+        chosen_cat = st.selectbox("Structured category filter",cat_options,key="p4_filter_cat")
+        price_cap = st.number_input("Maximum price (INR)",min_value=0.0,value=25000.0,step=1000.0,key="p4_filter_price")
+        only_stock = st.checkbox("Require in-stock products",True,key="p4_filter_stock")
+        filter_strategy = st.radio("Filter strategy",["prefilter","postfilter"],horizontal=True,key="p4_filter_strategy")
+        candidate_budget = st.slider("Post-filter candidate budget",10,200,50,10,key="p4_candidate_budget")
+        result24 = service.search(query_vector,k=10,
+            category=None if chosen_cat=="All" else chosen_cat,
+            max_price=price_cap,in_stock=only_stock,strategy=filter_strategy,
+            candidate_k=candidate_budget)
+        st.write(f"Candidates examined: **{result24['candidates_examined']}** · Results returned: **{len(result24['results'])}** · Strategy: **{filter_strategy}**")
+        if result24["results"]:
+            st.dataframe(pd.DataFrame([{k:r.get(k) for k in ("id","title","category","price","stock","distance")}
+                for r in result24["results"]]),use_container_width=True,hide_index=True)
+        else:
+            st.info("No results were returned under this filter and candidate budget. Try a broader filter or larger post-filter candidate budget.")
+        st.caption("Prefilter searches only eligible records and preserves filtered top-k correctness for exact scan. Postfilter searches a bounded global candidate window then filters; restrictive filters can reduce returned results. This demonstrates why ANN systems must plan filter-aware candidate expansion.")
+        st.markdown("**Index-selection summary**")
+        st.dataframe(pd.DataFrame([
+            {"Index family":"Exact scan","Strength":"Exact recall; simple baseline","Cost / limitation":"Linear work in catalogue size"},
+            {"Index family":"Projection / p-stable LSH","Strength":"Fast hash-based candidate generation","Cost / limitation":"Recall depends on hash parameters and metric family"},
+            {"Index family":"KD / ball tree","Strength":"Exact pruning in favourable low-dimensional spaces","Cost / limitation":"Pruning can weaken in high dimensions"},
+            {"Index family":"HNSW-style graph","Strength":"Navigable approximate candidates","Cost / limitation":"Memory for graph links; build/search tuning"},
+            {"Index family":"IVF-PQ / OPQ-style","Strength":"Coarse filtering and compact vector codes","Cost / limitation":"Quantization error and training requirements"}
+        ]),use_container_width=True,hide_index=True)
+        st.info("Hybrid retrieval interface frozen for later work: preserve product IDs, collect lexical (BM25) and dense-vector candidate lists, then fuse/rerank them. BM25 is scheduled for L32 and Reciprocal Rank Fusion (RRF) for L33; neither is claimed as implemented in this Phase 4.")
+        st.markdown("### Phase 4 acceptance and evidence checklist")
+        st.dataframe(pd.DataFrame([
+            {"Section":"19","Evidence":"Exact top-k ground truth; latency and distance-concentration plots by N and dimension"},
+            {"Section":"20","Evidence":"Five-metric comparison; normalization choice; projection/p-stable candidate recall"},
+            {"Section":"21","Evidence":"Same-query KD/ball/scan correctness and node-visit comparison at low/high dimensions"},
+            {"Section":"22","Evidence":"HNSW recall/build-search settings; NSG and DiskANN clearly labelled guided demonstrations"},
+            {"Section":"23","Evidence":"IVF probe, PQ code-size, reconstruction error and recall comparison; train/query split"},
+            {"Section":"24","Evidence":"Prefilter/postfilter structured-filter comparison and measured index-selection rationale"}
+        ]),use_container_width=True,hide_index=True)
