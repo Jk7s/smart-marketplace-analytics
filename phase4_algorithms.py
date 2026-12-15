@@ -416,7 +416,7 @@ class VectorSearchService:
         if len(self.records) != len(self.vectors) or len(self.ids) != len(self.vectors):
             raise ValueError("vectors, records and ids must have equal lengths")
         self.metric = metric
-    def search(self, query, k=10, category=None, max_price=None, in_stock=False, strategy="prefilter", lexical_candidates=None):
+    def search(self, query, k=10, category=None, max_price=None, in_stock=False, strategy="prefilter", lexical_candidates=None, candidate_k=None):
         if strategy not in ("prefilter", "postfilter"):
             raise ValueError("strategy must be prefilter or postfilter")
         eligible = []
@@ -435,7 +435,8 @@ class VectorSearchService:
             pool = [i for i in pool if self.ids[i] in allowed]
         if not pool:
             return {"results": [], "candidates_examined": 0, "filter_strategy": strategy}
-        rows = exact_top_k(self.vectors[pool], query, max(k, 1), self.metric, [self.ids[i] for i in pool])
+        budget = max(k, int(candidate_k or k * 5)) if strategy == "postfilter" else max(k, 1)
+        rows = exact_top_k(self.vectors[pool], query, budget, self.metric, [self.ids[i] for i in pool])
         if strategy == "postfilter":
             allowed = set(eligible)
             rows = [r for r in rows if self.ids.index(r["id"]) in allowed][:k]
